@@ -1,3 +1,3 @@
 [build]
-  command = "cd apps/web && npm run build"
+  command = "npm ci --prefix apps/web && npm run build --prefix apps/web"
   publish = "apps/web/.next"
