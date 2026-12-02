@@ -1,3 +1,4 @@
+# STIAN: Netlify builds the Next.js app from its monorepo directory.
 [build]
   base = "apps/web"
   command = "npm run build"
