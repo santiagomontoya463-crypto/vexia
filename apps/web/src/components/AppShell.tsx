@@ -5,12 +5,15 @@ import { usePathname, useRouter } from "next/navigation";
 import Sidebar from "./Sidebar";
 import { useAuth } from "../lib/auth/AuthProvider";
 import { canAccessPath } from "../lib/access";
+import Link from "next/link";
+import InvitationsBanner from "./InvitationsBanner";
+import SubscriptionBanner from "./SubscriptionBanner";
 
 // Páginas abiertas, sin menú lateral ni sesión obligatoria.
 const PUBLIC_ROUTES = ["/", "/login", "/registro", "/recuperar", "/restablecer"];
 
 // Páginas que exigen sesión pero se muestran sin menú.
-const FOCUSED_ROUTES = ["/crear-negocio"];
+const FOCUSED_ROUTES = ["/crear-negocio", "/cambiar-clave"];
 
 function FullScreenMessage({ children }: { children: ReactNode }) {
   return (
@@ -34,6 +37,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     activeMembership,
     blockedReason,
     accountError,
+    mustChangePassword,
     dataReady,
     syncState,
     refresh,
@@ -67,6 +71,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
       return;
     }
 
+    if (mustChangePassword) {
+      if (pathname !== "/cambiar-clave") router.replace("/cambiar-clave");
+      return;
+    }
+
+    if (pathname === "/cambiar-clave") {
+      router.replace("/inicio");
+      return;
+    }
+
     if (pathname === "/master") {
       if (!isMaster) router.replace("/inicio");
       return;
@@ -97,6 +111,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     memberships,
     activeMembership,
     accountError,
+    mustChangePassword,
     pathname,
     router,
   ]);
@@ -146,22 +161,45 @@ export default function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
+  if (mustChangePassword && pathname !== "/cambiar-clave") {
+    return <FullScreenMessage>Preparando tu cuenta...</FullScreenMessage>;
+  }
+
   if (isFocused) {
     return <>{children}</>;
   }
 
-  if (blockedReason && pathname !== "/master") {
+  if (blockedReason && pathname !== "/master" && pathname !== "/suscripcion") {
+    const canPay =
+      activeMembership?.role === "owner" || activeMembership?.role === "admin";
+
     return (
       <FullScreenMessage>
-        <p className="font-bold">Acceso suspendido</p>
+        <p className="font-bold">Tu acceso está en pausa</p>
         <p className="mt-2 text-slate-500">{blockedReason}</p>
-        <button
-          type="button"
-          onClick={() => void signOut()}
-          className="mt-5 rounded-xl bg-slate-900 px-4 py-2 font-semibold text-white"
-        >
-          Cerrar sesión
-        </button>
+
+        {canPay ? (
+          <Link
+            href="/suscripcion"
+            className="mt-5 inline-block rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-2.5 font-semibold text-white"
+          >
+            Ver planes y pagar
+          </Link>
+        ) : (
+          <p className="mt-4 text-xs text-slate-500">
+            Pídele al propietario o a un administrador que renueve la suscripción.
+          </p>
+        )}
+
+        <div className="mt-4">
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold"
+          >
+            Cerrar sesión
+          </button>
+        </div>
       </FullScreenMessage>
     );
   }
@@ -206,6 +244,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <span className="text-sm font-extrabold tracking-[0.16em] text-slate-900 dark:text-white">
             STIAN
           </span>
+        </div>
+
+        <div className="px-5 pt-5 sm:px-8 lg:px-10 empty:hidden">
+          <SubscriptionBanner />
+          <InvitationsBanner />
         </div>
 
         <div key={activeMembership?.business.id ?? "sin-negocio"}>
