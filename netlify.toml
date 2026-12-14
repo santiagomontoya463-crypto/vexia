@@ -1,8 +1,5 @@
-# STIAN: build the Next.js app from the repository root.
+# STIAN monorepo: keep the repository root as the build base.
+# Netlify package directory: apps/web.
 [build]
   command = "npm --prefix apps/web run build"
   publish = "apps/web/.next"
-
-# Ensure Netlify provisions the Next.js server runtime and route handlers.
-[[plugins]]
-  package = "@netlify/plugin-nextjs"
