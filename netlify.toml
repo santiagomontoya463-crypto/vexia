@@ -1,5 +1,0 @@
-# STIAN monorepo: keep the repository root as the build base.
-# Netlify package directory: apps/web.
-[build]
-  command = "npm --prefix apps/web run build"
-  publish = "apps/web/.next"
