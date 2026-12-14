@@ -1,8 +1,0 @@
-"$schema" = "https://open-api.netlify.com/netlify.schema.json"
-
-# The repository root is the Netlify base directory.
-# The Next.js application and its dependencies live in apps/web.
-# Netlify's package directory must be set to apps/web in the site UI.
-[build]
-  command = "npm --prefix apps/web run build"
-  publish = "apps/web/.next"
