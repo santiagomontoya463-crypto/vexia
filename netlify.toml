@@ -1,5 +1,8 @@
-# STIAN: build from the repository root and publish the Next.js app in apps/web.
-# Netlify package directory should remain set to apps/web in the site settings.
+# STIAN: build the Next.js app from the repository root.
 [build]
   command = "npm --prefix apps/web run build"
   publish = "apps/web/.next"
+
+# Ensure Netlify provisions the Next.js server runtime and route handlers.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
