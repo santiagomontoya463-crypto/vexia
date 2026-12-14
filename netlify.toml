@@ -1,5 +1,5 @@
-# STIAN: Netlify builds the Next.js app from its monorepo directory.
+# STIAN: build from the repository root and publish the Next.js app in apps/web.
+# Netlify package directory should remain set to apps/web in the site settings.
 [build]
-  base = "apps/web"
-  command = "npm run build"
-  publish = ".next"
+  command = "npm --prefix apps/web run build"
+  publish = "apps/web/.next"
