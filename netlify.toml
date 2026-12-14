@@ -1,8 +1,13 @@
 "$schema" = "https://open-api.netlify.com/netlify.schema.json"
 
-# Netlify reads this file from the repository root, then builds the Next.js
-# application from its actual package directory.
+# Keep the repository root as the Netlify base directory.
+# The app package lives in apps/web; build and publish paths are relative
+# to the repository root.
 [build]
-  base = "apps/web"
-  command = "npm run build"
-  publish = ".next"
+  command = "npm --prefix apps/web run build"
+  publish = "apps/web/.next"
+
+# Explicitly activate the maintained Next.js runtime so SSR, route handlers,
+# API endpoints and client navigation are deployed as server functions.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
