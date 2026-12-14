@@ -1,0 +1,8 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+# Netlify reads this file from the repository root, then builds the Next.js
+# application from its actual package directory.
+[build]
+  base = "apps/web"
+  command = "npm run build"
+  publish = ".next"
