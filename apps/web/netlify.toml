@@ -1,6 +1,13 @@
-# STIAN Next.js configuration for the apps/web package.
-# Netlify Base directory must remain unset (repository root).
-# Netlify Package directory must be apps/web.
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+# STIAN lives in apps/web. Build from the app package so Next.js and its
+# dependencies are resolved from the correct directory.
 [build]
-  command = "npm --prefix apps/web run build"
-  publish = "apps/web/.next"
+  base = "apps/web"
+  command = "npm run build"
+  publish = ".next"
+
+# Explicitly activate the Next.js runtime so SSR, route handlers and
+# App Router navigation are deployed as functions instead of static files.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
