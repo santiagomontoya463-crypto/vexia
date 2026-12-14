@@ -1,0 +1,6 @@
+# STIAN Next.js configuration for the apps/web package.
+# Netlify Base directory must remain unset (repository root).
+# Netlify Package directory must be apps/web.
+[build]
+  command = "npm --prefix apps/web run build"
+  publish = "apps/web/.next"
