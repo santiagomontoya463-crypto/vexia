@@ -128,7 +128,8 @@ function getBlockedReason(business: BusinessSummary | undefined): string | null 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const configured = Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL &&
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+      (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY),
   );
 
   const supabase = useMemo<SupabaseClient | null>(() => {
