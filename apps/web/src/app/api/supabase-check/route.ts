@@ -10,6 +10,8 @@ export async function GET() {
     ""
   ).trim();
 
+  const headers = { "Cache-Control": "no-store" };
+
   if (!supabaseUrl || !supabaseKey) {
     return NextResponse.json(
       {
@@ -17,7 +19,7 @@ export async function GET() {
         configurado: false,
         mensaje: "Falta la URL o la clave pública de Supabase en el entorno de ejecución.",
       },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
+      { status: 503, headers }
     );
   }
 
@@ -32,7 +34,7 @@ export async function GET() {
         configurado: false,
         mensaje: "La URL configurada para Supabase no es válida.",
       },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
+      { status: 503, headers }
     );
   }
 
@@ -55,7 +57,7 @@ export async function GET() {
           estado_http: response.status,
           mensaje: "Supabase recibió la solicitud, pero respondió con un estado no exitoso. Revisa la URL y la clave pública configuradas.",
         },
-        { status: 503, headers: { "Cache-Control": "no-store" } }
+        { status: 503, headers }
       );
     }
 
@@ -66,19 +68,38 @@ export async function GET() {
         estado_http: response.status,
         mensaje: "STIAN se comunicó correctamente con el servicio de autenticación de Supabase.",
       },
-      { headers: { "Cache-Control": "no-store" } }
+      { headers }
     );
   } catch (error) {
-    const timeout = error instanceof Error && error.name === "TimeoutError";
+    const err = error instanceof Error ? error : new Error("Unknown fetch error");
+    const cause =
+      typeof err.cause === "object" && err.cause !== null
+        ? (err.cause as { code?: unknown; name?: unknown })
+        : null;
+    const causeCode =
+      typeof cause?.code === "string" ? cause.code : undefined;
+    const causeName =
+      typeof cause?.name === "string" ? cause.name : undefined;
+    const timeout = err.name === "TimeoutError";
+
+    // Solo registra metadatos de red; nunca registra URL, claves ni credenciales.
+    console.error("STIAN_SUPABASE_CONNECTIVITY_FAILURE", {
+      errorName: err.name,
+      causeName,
+      causeCode,
+      timeout,
+    });
+
     return NextResponse.json(
       {
         conectado: false,
         configurado: true,
+        diagnostico: causeCode || causeName || err.name,
         mensaje: timeout
-          ? "Supabase tardó demasiado en responder."
-          : "No fue posible establecer comunicación con Supabase desde STIAN.",
+          ? "La conexión con Supabase agotó el tiempo de espera."
+          : "La conexión desde Render hacia Supabase falló. El diagnóstico identifica la causa de red.",
       },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
+      { status: 503, headers }
     );
   }
 }
