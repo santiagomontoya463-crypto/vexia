@@ -288,11 +288,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         userIdRef.current = nextId;
         setUser(currentUser);
+        setAccountError(null);
         setReady(false);
 
         // Se aplaza para no hacer consultas dentro del propio evento de sesión.
         setTimeout(() => {
-          void loadAccount(currentUser).then(() => setReady(true));
+          void loadAccount(currentUser)
+            .then(() => setReady(true))
+            .catch(() => {
+              setAccountError(CONNECTION_ERROR);
+              setReady(true);
+            });
         }, 0);
       },
     );
