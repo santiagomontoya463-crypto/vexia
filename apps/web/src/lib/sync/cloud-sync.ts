@@ -148,7 +148,10 @@ function persistPending() {
       delete store.businesses[businessId];
     }
 
-    if (Object.keys(store.businesses).length === 0) {
+    if (
+      Object.keys(store.businesses).length === 0 &&
+      Object.keys(store.snapshots).length === 0
+    ) {
       window.localStorage.removeItem(PENDING_KEY);
     } else {
       window.localStorage.setItem(PENDING_KEY, JSON.stringify(store));
@@ -402,7 +405,7 @@ async function doPush() {
     return;
   }
 
-  clearBusinessSnapshot(bid);
+  if (dirty.size === 0) clearBusinessSnapshot(bid);
   setStatus("idle");
 
   if (dirty.size > 0) schedulePush();
