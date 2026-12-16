@@ -71,41 +71,86 @@ let lastMessage: string | null = null;
 let rawSetItem: ((key: string, value: string) => void) | null = null;
 let rawRemoveItem: ((key: string) => void) | null = null;
 
-/** Guarda en el navegador qué claves quedaron sin enviar, para no perderlas. */
-function persistPending() {
+type PendingStore = {
+  version: 2;
+  businesses: Record<string, string[]>;
+};
+
+/**
+ * Lee la cola por empresa. También migra el formato anterior de una sola
+ * empresa sin descartar pendientes que pertenezcan a otra.
+ */
+function readPendingStore(): PendingStore {
   try {
-    if (dirty.size === 0 || !businessId) {
-      window.localStorage.removeItem(PENDING_KEY);
-      return;
+    const raw = window.localStorage.getItem(PENDING_KEY);
+
+    if (!raw) return { version: 2, businesses: {} };
+
+    const parsed = JSON.parse(raw) as {
+      version?: number;
+      businesses?: Record<string, unknown>;
+      businessId?: string;
+      keys?: unknown;
+    };
+
+    if (parsed.version === 2 && parsed.businesses && typeof parsed.businesses === "object") {
+      const businesses: Record<string, string[]> = {};
+
+      for (const [id, keys] of Object.entries(parsed.businesses)) {
+        if (Array.isArray(keys)) {
+          businesses[id] = keys.filter(
+            (key): key is string => typeof key === "string" && isSyncKey(key),
+          );
+        }
+      }
+
+      return { version: 2, businesses };
     }
 
-    window.localStorage.setItem(
-      PENDING_KEY,
-      JSON.stringify({ businessId, keys: [...dirty] }),
-    );
+    // Compatibilidad con la cola anterior: { businessId, keys }.
+    if (parsed.businessId && Array.isArray(parsed.keys)) {
+      return {
+        version: 2,
+        businesses: {
+          [parsed.businessId]: parsed.keys.filter(
+            (key): key is string => typeof key === "string" && isSyncKey(key),
+          ),
+        },
+      };
+    }
+
+    return { version: 2, businesses: {} };
+  } catch {
+    return { version: 2, businesses: {} };
+  }
+}
+
+/** Guarda por separado las colecciones pendientes de cada empresa. */
+function persistPending() {
+  if (!businessId) return;
+
+  try {
+    const store = readPendingStore();
+
+    if (dirty.size > 0) {
+      store.businesses[businessId] = [...dirty];
+    } else {
+      delete store.businesses[businessId];
+    }
+
+    if (Object.keys(store.businesses).length === 0) {
+      window.localStorage.removeItem(PENDING_KEY);
+    } else {
+      window.localStorage.setItem(PENDING_KEY, JSON.stringify(store));
+    }
   } catch {
     // Sin almacenamiento local no se puede recordar lo pendiente.
   }
 }
 
 function readPending(bid: string): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(PENDING_KEY);
-
-    if (!raw) return new Set();
-
-    const parsed = JSON.parse(raw) as { businessId?: string; keys?: string[] };
-
-    if (parsed.businessId !== bid || !Array.isArray(parsed.keys)) {
-      // Pendientes de otra empresa: esos datos locales ya no existen, se descartan.
-      window.localStorage.removeItem(PENDING_KEY);
-      return new Set();
-    }
-
-    return new Set(parsed.keys.filter((key) => isSyncKey(key)));
-  } catch {
-    return new Set();
-  }
+  const store = readPendingStore();
+  return new Set(store.businesses[bid] ?? []);
 }
 
 function isSyncKey(key: string): boolean {
