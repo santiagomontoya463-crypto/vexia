@@ -71,40 +71,157 @@ let lastMessage: string | null = null;
 let rawSetItem: ((key: string, value: string) => void) | null = null;
 let rawRemoveItem: ((key: string) => void) | null = null;
 
-/** Guarda en el navegador qué claves quedaron sin enviar, para no perderlas. */
-function persistPending() {
+type PendingStore = {
+  version: 2;
+  businesses: Record<string, string[]>;
+  snapshots: Record<string, Record<string, string | null>>;
+};
+
+/**
+ * Lee la cola por empresa. También migra el formato anterior de una sola
+ * empresa sin descartar pendientes que pertenezcan a otra.
+ */
+function readPendingStore(): PendingStore {
   try {
-    if (dirty.size === 0 || !businessId) {
-      window.localStorage.removeItem(PENDING_KEY);
-      return;
+    const raw = window.localStorage.getItem(PENDING_KEY);
+
+    if (!raw) return { version: 2, businesses: {}, snapshots: {} };
+
+    const parsed = JSON.parse(raw) as {
+      version?: number;
+      businesses?: Record<string, unknown>;
+      businessId?: string;
+      keys?: unknown;
+      snapshots?: Record<string, Record<string, string | null>>;
+    };
+
+    if (parsed.version === 2 && parsed.businesses && typeof parsed.businesses === "object") {
+      const businesses: Record<string, string[]> = {};
+
+      for (const [id, keys] of Object.entries(parsed.businesses)) {
+        if (Array.isArray(keys)) {
+          businesses[id] = keys.filter(
+            (key): key is string => typeof key === "string" && isSyncKey(key),
+          );
+        }
+      }
+
+      return {
+        version: 2,
+        businesses,
+        snapshots:
+          parsed.snapshots && typeof parsed.snapshots === "object"
+            ? parsed.snapshots
+            : {},
+      };
     }
 
-    window.localStorage.setItem(
-      PENDING_KEY,
-      JSON.stringify({ businessId, keys: [...dirty] }),
-    );
+    // Compatibilidad con la cola anterior: { businessId, keys }.
+    if (parsed.businessId && Array.isArray(parsed.keys)) {
+      return {
+        version: 2,
+        businesses: {
+          [parsed.businessId]: parsed.keys.filter(
+            (key): key is string => typeof key === "string" && isSyncKey(key),
+          ),
+        },
+        snapshots: {},
+      };
+    }
+
+    return { version: 2, businesses: {}, snapshots: {} };
+  } catch {
+    return { version: 2, businesses: {}, snapshots: {} };
+  }
+}
+
+/** Guarda por separado las colecciones pendientes de cada empresa. */
+function persistPending() {
+  if (!businessId) return;
+
+  try {
+    const store = readPendingStore();
+
+    if (dirty.size > 0) {
+      store.businesses[businessId] = [...dirty];
+    } else {
+      delete store.businesses[businessId];
+    }
+
+    if (
+      Object.keys(store.businesses).length === 0 &&
+      Object.keys(store.snapshots).length === 0
+    ) {
+      window.localStorage.removeItem(PENDING_KEY);
+    } else {
+      window.localStorage.setItem(PENDING_KEY, JSON.stringify(store));
+    }
   } catch {
     // Sin almacenamiento local no se puede recordar lo pendiente.
   }
 }
 
 function readPending(bid: string): Set<string> {
+  const store = readPendingStore();
+  return new Set(store.businesses[bid] ?? []);
+}
+
+/**
+ * Conserva una copia local por empresa antes de cambiar de contexto.
+ * La cola de claves por sí sola no basta: localStorage es compartido entre
+ * empresas y la hidratación de otra empresa podría sobrescribir el contenido.
+ */
+function captureBusinessSnapshot(bid: string) {
   try {
-    const raw = window.localStorage.getItem(PENDING_KEY);
+    const store = readPendingStore();
+    const snapshot: Record<string, string | null> = {};
 
-    if (!raw) return new Set();
-
-    const parsed = JSON.parse(raw) as { businessId?: string; keys?: string[] };
-
-    if (parsed.businessId !== bid || !Array.isArray(parsed.keys)) {
-      // Pendientes de otra empresa: esos datos locales ya no existen, se descartan.
-      window.localStorage.removeItem(PENDING_KEY);
-      return new Set();
+    for (const key of SYNC_KEYS) {
+      snapshot[key] = window.localStorage.getItem(key);
     }
 
-    return new Set(parsed.keys.filter((key) => isSyncKey(key)));
+    store.snapshots[bid] = snapshot;
+    window.localStorage.setItem(PENDING_KEY, JSON.stringify(store));
   } catch {
-    return new Set();
+    // Si no se puede respaldar localmente, no se altera la cola existente.
+  }
+}
+
+function restoreBusinessSnapshot(bid: string, keys: Set<string>) {
+  if (keys.size === 0) return;
+
+  try {
+    const store = readPendingStore();
+    const snapshot = store.snapshots[bid];
+    if (!snapshot) return;
+
+    hydrating = true;
+
+    for (const key of keys) {
+      if (!(key in snapshot)) continue;
+      const value = snapshot[key];
+
+      if (value === null) rawRemoveItem?.(key);
+      else if (value !== undefined) rawSetItem?.(key, value);
+    }
+  } finally {
+    hydrating = false;
+  }
+}
+
+function clearBusinessSnapshot(bid: string) {
+  try {
+    const store = readPendingStore();
+    delete store.snapshots[bid];
+
+    if (Object.keys(store.businesses).length === 0 &&
+        Object.keys(store.snapshots).length === 0) {
+      window.localStorage.removeItem(PENDING_KEY);
+    } else {
+      window.localStorage.setItem(PENDING_KEY, JSON.stringify(store));
+    }
+  } catch {
+    // No se elimina ningún otro dato si falla la actualización.
   }
 }
 
@@ -288,6 +405,7 @@ async function doPush() {
     return;
   }
 
+  if (dirty.size === 0) clearBusinessSnapshot(bid);
   setStatus("idle");
 
   if (dirty.size > 0) schedulePush();
@@ -402,6 +520,12 @@ async function fetchAll(client: SupabaseClient, bid: string): Promise<CloudRow[]
 
 /** Detiene la sincronización (guardando antes lo pendiente). */
 export async function stopSync(options?: { clearLocal?: boolean }) {
+  const previousBusinessId = businessId;
+
+  if (previousBusinessId && dirty.size > 0) {
+    captureBusinessSnapshot(previousBusinessId);
+  }
+
   try {
     await flushSync();
   } catch {
@@ -445,6 +569,7 @@ export async function startSync(client: SupabaseClient, bid: string) {
   await stopSync();
 
   const pendingKeys = readPending(bid);
+  restoreBusinessSnapshot(bid, pendingKeys);
 
   supabase = client;
   businessId = bid;

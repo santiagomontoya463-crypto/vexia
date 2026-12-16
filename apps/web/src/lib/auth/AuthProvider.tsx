@@ -74,6 +74,27 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 const ACTIVE_KEY = "stian:auth-active-business";
 
+const CONNECTION_ERROR =
+  "No se pudo conectar con Supabase. El servicio puede estar temporalmente fuera de línea. Inténtalo de nuevo cuando esté disponible.";
+
+async function getSessionWithTimeout(client: SupabaseClient) {
+  let timeout: number | undefined;
+
+  try {
+    return await Promise.race([
+      client.auth.getSession(),
+      new Promise<never>((_, reject) => {
+        timeout = window.setTimeout(
+          () => reject(new Error(CONNECTION_ERROR)),
+          8000,
+        );
+      }),
+    ]);
+  } finally {
+    if (timeout !== undefined) window.clearTimeout(timeout);
+  }
+}
+
 export const ROLE_LABELS: Record<BusinessRole, string> = {
   owner: "Propietario",
   manager: "Gerente",
@@ -228,17 +249,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // El navegador no permite leer el almacenamiento local.
     }
 
-    supabase.auth.getSession().then(async ({ data }) => {
-      const currentUser = data.session?.user ?? null;
+    void (async () => {
+      try {
+        const { data, error } = await getSessionWithTimeout(supabase);
+        if (error) throw error;
 
-      if (cancelled) return;
+        const currentUser = data.session?.user ?? null;
+        if (cancelled) return;
 
-      userIdRef.current = currentUser?.id ?? null;
-      setUser(currentUser);
-      await loadAccount(currentUser);
+        userIdRef.current = currentUser?.id ?? null;
+        setUser(currentUser);
+        await loadAccount(currentUser);
 
-      if (!cancelled) setReady(true);
-    });
+        if (!cancelled) {
+          setAccountError(null);
+          setReady(true);
+        }
+      } catch {
+        if (!cancelled) {
+          setAccountError(CONNECTION_ERROR);
+          setReady(true);
+        }
+      }
+    })();
 
     const { data: subscription } = supabase.auth.onAuthStateChange(
       (event, session) => {
@@ -255,11 +288,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         userIdRef.current = nextId;
         setUser(currentUser);
+        setAccountError(null);
         setReady(false);
 
         // Se aplaza para no hacer consultas dentro del propio evento de sesión.
         setTimeout(() => {
-          void loadAccount(currentUser).then(() => setReady(true));
+          void loadAccount(currentUser)
+            .then(() => setReady(true))
+            .catch(() => {
+              setAccountError(CONNECTION_ERROR);
+              setReady(true);
+            });
         }, 0);
       },
     );
@@ -284,7 +323,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Descarga los datos de la empresa activa y sincroniza sus cambios.
   useEffect(() => {
-    if (!supabase || !ready) return;
+    if (!supabase || !ready || accountError) return;
 
     let cancelled = false;
 
@@ -319,7 +358,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [supabase, ready, userId, activeBusinessId]);
+  }, [supabase, ready, accountError, userId, activeBusinessId]);
 
   // Mientras algunos módulos usan el perfil local del negocio, se deja
   // registrada la empresa activa también allí (después de cargar los datos).
@@ -382,8 +421,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
-    await loadAccount(user);
-  }, [loadAccount, user]);
+    if (!supabase) {
+      setAccountError(CONNECTION_ERROR);
+      setReady(true);
+      return;
+    }
+
+    setReady(false);
+    setAccountError(null);
+
+    try {
+      const { data, error } = await getSessionWithTimeout(supabase);
+      if (error) throw error;
+
+      const currentUser = data.session?.user ?? null;
+      userIdRef.current = currentUser?.id ?? null;
+      setUser(currentUser);
+      await loadAccount(currentUser);
+      setReady(true);
+    } catch {
+      setAccountError(CONNECTION_ERROR);
+      setReady(true);
+    }
+  }, [loadAccount, supabase]);
 
   const signOut = useCallback(async () => {
     await stopSync({ clearLocal: true });
