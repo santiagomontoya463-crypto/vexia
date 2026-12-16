@@ -74,6 +74,7 @@ let rawRemoveItem: ((key: string) => void) | null = null;
 type PendingStore = {
   version: 2;
   businesses: Record<string, string[]>;
+  snapshots: Record<string, Record<string, string | null>>;
 };
 
 /**
@@ -84,13 +85,14 @@ function readPendingStore(): PendingStore {
   try {
     const raw = window.localStorage.getItem(PENDING_KEY);
 
-    if (!raw) return { version: 2, businesses: {} };
+    if (!raw) return { version: 2, businesses: {}, snapshots: {} };
 
     const parsed = JSON.parse(raw) as {
       version?: number;
       businesses?: Record<string, unknown>;
       businessId?: string;
       keys?: unknown;
+      snapshots?: Record<string, Record<string, string | null>>;
     };
 
     if (parsed.version === 2 && parsed.businesses && typeof parsed.businesses === "object") {
@@ -104,7 +106,14 @@ function readPendingStore(): PendingStore {
         }
       }
 
-      return { version: 2, businesses };
+      return {
+        version: 2,
+        businesses,
+        snapshots:
+          parsed.snapshots && typeof parsed.snapshots === "object"
+            ? parsed.snapshots
+            : {},
+      };
     }
 
     // Compatibilidad con la cola anterior: { businessId, keys }.
@@ -116,12 +125,13 @@ function readPendingStore(): PendingStore {
             (key): key is string => typeof key === "string" && isSyncKey(key),
           ),
         },
+        snapshots: {},
       };
     }
 
-    return { version: 2, businesses: {} };
+    return { version: 2, businesses: {}, snapshots: {} };
   } catch {
-    return { version: 2, businesses: {} };
+    return { version: 2, businesses: {}, snapshots: {} };
   }
 }
 
@@ -151,6 +161,65 @@ function persistPending() {
 function readPending(bid: string): Set<string> {
   const store = readPendingStore();
   return new Set(store.businesses[bid] ?? []);
+}
+
+/**
+ * Conserva una copia local por empresa antes de cambiar de contexto.
+ * La cola de claves por sí sola no basta: localStorage es compartido entre
+ * empresas y la hidratación de otra empresa podría sobrescribir el contenido.
+ */
+function captureBusinessSnapshot(bid: string) {
+  try {
+    const store = readPendingStore();
+    const snapshot: Record<string, string | null> = {};
+
+    for (const key of SYNC_KEYS) {
+      snapshot[key] = window.localStorage.getItem(key);
+    }
+
+    store.snapshots[bid] = snapshot;
+    window.localStorage.setItem(PENDING_KEY, JSON.stringify(store));
+  } catch {
+    // Si no se puede respaldar localmente, no se altera la cola existente.
+  }
+}
+
+function restoreBusinessSnapshot(bid: string, keys: Set<string>) {
+  if (keys.size === 0) return;
+
+  try {
+    const store = readPendingStore();
+    const snapshot = store.snapshots[bid];
+    if (!snapshot) return;
+
+    hydrating = true;
+
+    for (const key of keys) {
+      if (!(key in snapshot)) continue;
+      const value = snapshot[key];
+
+      if (value === null) rawRemoveItem?.(key);
+      else if (value !== undefined) rawSetItem?.(key, value);
+    }
+  } finally {
+    hydrating = false;
+  }
+}
+
+function clearBusinessSnapshot(bid: string) {
+  try {
+    const store = readPendingStore();
+    delete store.snapshots[bid];
+
+    if (Object.keys(store.businesses).length === 0 &&
+        Object.keys(store.snapshots).length === 0) {
+      window.localStorage.removeItem(PENDING_KEY);
+    } else {
+      window.localStorage.setItem(PENDING_KEY, JSON.stringify(store));
+    }
+  } catch {
+    // No se elimina ningún otro dato si falla la actualización.
+  }
 }
 
 function isSyncKey(key: string): boolean {
@@ -333,6 +402,7 @@ async function doPush() {
     return;
   }
 
+  clearBusinessSnapshot(bid);
   setStatus("idle");
 
   if (dirty.size > 0) schedulePush();
@@ -447,6 +517,12 @@ async function fetchAll(client: SupabaseClient, bid: string): Promise<CloudRow[]
 
 /** Detiene la sincronización (guardando antes lo pendiente). */
 export async function stopSync(options?: { clearLocal?: boolean }) {
+  const previousBusinessId = businessId;
+
+  if (previousBusinessId && dirty.size > 0) {
+    captureBusinessSnapshot(previousBusinessId);
+  }
+
   try {
     await flushSync();
   } catch {
@@ -490,6 +566,7 @@ export async function startSync(client: SupabaseClient, bid: string) {
   await stopSync();
 
   const pendingKeys = readPending(bid);
+  restoreBusinessSnapshot(bid, pendingKeys);
 
   supabase = client;
   businessId = bid;
