@@ -323,7 +323,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Descarga los datos de la empresa activa y sincroniza sus cambios.
   useEffect(() => {
-    if (!supabase || !ready) return;
+    if (!supabase || !ready || accountError) return;
 
     let cancelled = false;
 
@@ -358,7 +358,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [supabase, ready, userId, activeBusinessId]);
+  }, [supabase, ready, accountError, userId, activeBusinessId]);
 
   // Mientras algunos módulos usan el perfil local del negocio, se deja
   // registrada la empresa activa también allí (después de cargar los datos).
