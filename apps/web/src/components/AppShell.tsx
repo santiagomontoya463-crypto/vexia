@@ -132,8 +132,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!ready || !user) {
-    return <FullScreenMessage>Cargando tu espacio de trabajo...</FullScreenMessage>;
+  if (!ready) {
+    return <FullScreenMessage>Comprobando tu sesión...</FullScreenMessage>;
   }
 
   if (accountError) {
@@ -159,6 +159,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </FullScreenMessage>
     );
+  }
+
+  if (!user) {
+    return <FullScreenMessage>Redirigiendo al inicio de sesión...</FullScreenMessage>;
   }
 
   if (mustChangePassword && pathname !== "/cambiar-clave") {
